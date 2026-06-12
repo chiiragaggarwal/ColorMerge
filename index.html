@@ -1,0 +1,994 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#050714" />
+<title>ColorMerge — Arcade Edition</title>
+
+<!-- PWA manifest (inline data URI so the single file is self-contained; a same-origin
+     manifest.json/sw.js pair ships alongside for full install/offline when served) -->
+<link rel="manifest" href='data:application/manifest+json,{"name":"ColorMerge","short_name":"ColorMerge","theme_color":"%23050714","background_color":"%23050714","display":"standalone","start_url":"."}' />
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='192' height='192'%3E%3Crect width='192' height='192' rx='40' fill='%23050714'/%3E%3Ccircle cx='66' cy='66' r='26' fill='%23bf5fff'/%3E%3Ccircle cx='126' cy='66' r='26' fill='%2300e5c8'/%3E%3Ccircle cx='66' cy='126' r='26' fill='%23ff6aad'/%3E%3Ccircle cx='126' cy='126' r='26' fill='%23ffaa44'/%3E%3C/svg%3E" />
+
+<style>
+  :root{
+    --bg:#050714;
+    --text:#e6e9f5;
+    --muted:rgba(255,255,255,0.3);
+    --purple:#bf5fff; --purple-bg:rgba(160,15,255,0.22); --purple-bd:rgba(160,15,255,0.5);
+    --teal:#00e5c8;   --teal-bg:rgba(0,229,200,0.15);    --teal-bd:rgba(0,229,200,0.4);
+    --pink:#ff6aad;   --pink-bg:rgba(255,106,173,0.15);  --pink-bd:rgba(255,106,173,0.4);
+    --amber:#ffaa44;  --amber-bg:rgba(255,170,68,0.15);  --amber-bd:rgba(255,170,68,0.4);
+    --white:#ffffff;  --white-bg:rgba(255,255,255,0.12); --white-bd:rgba(255,255,255,0.35);
+    --cyan:#00cfff;   --cyan-bg:rgba(0,207,255,0.15);    --cyan-bd:rgba(0,207,255,0.4);
+    --gold:#ffd700;   --gold-bg:rgba(255,215,0,0.15);    --gold-bd:rgba(255,215,0,0.5);
+    --divider:linear-gradient(90deg,transparent,rgba(0,229,200,0.2),transparent);
+    --cell-bg:rgba(255,255,255,0.04); --cell-bd:rgba(255,255,255,0.07);
+  }
+  /* DARK MODE off -> slightly lifted background */
+  [data-light="true"]{ --bg:#10142a; --text:#f2f4ff; }
+
+  *{ box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  html,body{ height:100%; }
+  body{
+    background:#02030a;
+    color:var(--text);
+    font-family:'Courier New', Courier, monospace;
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; overflow:hidden;
+  }
+  #root{ width:100%; display:flex; justify-content:center; }
+
+  /* ---- Phone frame ---- */
+  .phone{
+    position:relative;
+    width:100%; max-width:430px;
+    height:100vh; max-height:932px;
+    background:var(--bg);
+    border-radius:24px;
+    overflow:hidden;
+    box-shadow:0 0 0 1px rgba(255,255,255,0.05), 0 30px 80px rgba(0,0,0,0.6);
+    isolation:isolate;
+  }
+  @media (min-width:460px){ .phone{ border:1px solid rgba(255,255,255,0.06); } }
+
+  /* ---- Background texture layers (shared by all screens) ---- */
+  .tex{ position:absolute; inset:0; pointer-events:none; z-index:0; }
+  .tex-stars{
+    background-image:
+      radial-gradient(1px 1px at 20% 30%, rgba(255,255,255,0.5), transparent),
+      radial-gradient(1px 1px at 70% 20%, rgba(255,255,255,0.4), transparent),
+      radial-gradient(1px 1px at 40% 70%, rgba(255,255,255,0.35), transparent),
+      radial-gradient(1px 1px at 85% 60%, rgba(255,255,255,0.4), transparent),
+      radial-gradient(1px 1px at 15% 85%, rgba(255,255,255,0.3), transparent),
+      radial-gradient(1px 1px at 55% 45%, rgba(255,255,255,0.3), transparent),
+      radial-gradient(2px 2px at 90% 15%, rgba(0,229,200,0.5), transparent),
+      radial-gradient(2px 2px at 10% 50%, rgba(191,95,255,0.5), transparent);
+    background-repeat:no-repeat;
+  }
+  .blob{ position:absolute; width:300px; height:300px; border-radius:50%; filter:blur(80px); opacity:0.5; }
+  .blob-purple{ top:-120px; left:-100px; background:rgba(160,15,255,0.45); }
+  .blob-teal{ top:-100px; right:-120px; background:rgba(0,229,200,0.35); }
+  .grid-floor{
+    position:absolute; left:-50%; right:-50%; bottom:-40px; height:50%;
+    background-image:
+      linear-gradient(rgba(0,229,200,0.18) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(191,95,255,0.14) 1px, transparent 1px);
+    background-size:40px 40px;
+    transform:perspective(320px) rotateX(62deg);
+    transform-origin:bottom center;
+    mask-image:linear-gradient(to top, #000 10%, transparent 90%);
+    -webkit-mask-image:linear-gradient(to top, #000 10%, transparent 90%);
+  }
+  .scanlines{
+    background:repeating-linear-gradient(0deg, rgba(255,255,255,0.05) 0px, rgba(255,255,255,0.05) 1px, transparent 1px, transparent 4px);
+    z-index:50; mix-blend-mode:overlay;
+  }
+
+  /* ---- Screen wrapper ---- */
+  .screen{
+    position:absolute; inset:0; z-index:10;
+    display:flex; flex-direction:column;
+    padding:28px 22px;
+    overflow-y:auto;
+  }
+  .center{ align-items:center; justify-content:center; text-align:center; }
+
+  /* ---- Logo ---- */
+  .logo-grid{ display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:10px; border-radius:16px;
+    background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); }
+  .logo-dot{ border-radius:50%; }
+  .brand{ font-weight:bold; letter-spacing:3px; }
+
+  /* ---- Buttons ---- */
+  .nb{ position:relative; width:100%; min-height:52px; border-radius:8px; cursor:pointer;
+    font-family:inherit; font-size:15px; font-weight:bold; letter-spacing:2px;
+    border:1px solid; background:transparent; color:var(--text); overflow:hidden;
+    display:flex; align-items:center; justify-content:center; gap:8px; padding:0 16px; }
+  .nb::before{ content:""; position:absolute; top:0; left:10%; right:10%; height:1px;
+    background:linear-gradient(90deg,transparent,rgba(255,255,255,0.5),transparent); }
+  .nb-primary{ background:rgba(160,15,255,0.15); border-color:rgba(160,15,255,0.55); color:var(--purple); }
+  .nb-teal{ background:rgba(0,229,200,0.07); border-color:rgba(0,229,200,0.25); color:rgba(0,229,200,0.85); }
+  .nb-ghost{ background:rgba(255,255,255,0.03); border-color:rgba(255,255,255,0.08); color:rgba(255,255,255,0.55); }
+  .nb-ghost::before{ display:none; }
+
+  .divider{ height:1px; width:100%; background:var(--divider); margin:18px 0; flex:none; }
+
+  .chip{ display:inline-flex; align-items:center; gap:8px; padding:8px 16px; border-radius:999px;
+    font-size:12px; letter-spacing:2px; border:1px solid; }
+
+  /* ---- Mode cards ---- */
+  .mode-card{ width:100%; text-align:left; padding:16px 18px; border-radius:14px; cursor:pointer;
+    border:1px solid; background:rgba(255,255,255,0.02); display:flex; align-items:center;
+    justify-content:space-between; font-family:inherit; color:var(--text); }
+  .mode-sym{ font-size:26px; }
+
+  /* ---- Game board ---- */
+  .topbar{ display:flex; align-items:flex-start; justify-content:space-between; gap:8px; margin-bottom:14px; }
+  .iconbtn{ width:42px; height:42px; min-width:42px; border-radius:10px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center; font-size:18px; font-family:inherit;
+    background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); color:var(--text); }
+  .board{ position:relative; width:100%; aspect-ratio:1/1; border-radius:14px;
+    background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.06); padding:10px;
+    touch-action:none; user-select:none; }
+  /* Both layers fill the board inner area; children are positioned absolutely
+     on a 4-track percentage grid (cell 22%, gap 4%, step 26%). */
+  .layer{ position:absolute; inset:10px; }
+  .cell{ position:absolute; width:22%; height:22%; border-radius:12px;
+    background:var(--cell-bg); border:1px solid var(--cell-bd); }
+  [data-showgrid="false"] .cell{ background:transparent; border-color:transparent; }
+  .tiles{ pointer-events:none; }
+  .tile{ position:absolute; width:22%; height:22%; border-radius:12px;
+    display:flex; align-items:center; justify-content:center; border:1px solid; }
+  .orb{ width:62%; height:62%; border-radius:50%; box-shadow:0 0 18px currentColor; }
+
+  /* prismatic */
+  @keyframes prism{ 0%{filter:hue-rotate(0deg)} 100%{filter:hue-rotate(360deg)} }
+  .prismatic-bd{ border-color:transparent !important;
+    background:linear-gradient(var(--bg),var(--bg)) padding-box,
+      conic-gradient(from 0deg,#ff0080,#ff8c00,#ffd700,#00e5c8,#00cfff,#bf5fff,#ff0080) border-box !important;
+    border:2px solid transparent !important; animation:prism 3s linear infinite; }
+  .orb-prismatic{ background:conic-gradient(from 0deg,#ff0080,#ff8c00,#ffd700,#00e5c8,#00cfff,#bf5fff,#ff0080);
+    animation:prism 3s linear infinite; box-shadow:0 0 24px rgba(255,255,255,0.6); }
+
+  /* next preview */
+  .next-bar{ display:flex; align-items:center; gap:10px; margin-top:14px; font-size:11px; letter-spacing:2px; color:var(--muted); }
+  .next-orb{ width:22px; height:22px; border-radius:50%; box-shadow:0 0 10px currentColor; }
+
+  /* waveform + bottom info */
+  .bottombar{ display:flex; align-items:center; justify-content:space-between; margin-top:16px; }
+  .wave{ display:flex; align-items:flex-end; gap:3px; height:24px; }
+  .wave i{ width:3px; background:rgba(0,229,200,0.6); border-radius:2px; animation:wv 1s ease-in-out infinite; }
+  @keyframes wv{ 0%,100%{ height:5px } 50%{ height:22px } }
+
+  /* timer bar */
+  .timer-track{ height:8px; border-radius:6px; background:rgba(255,255,255,0.06); overflow:hidden; margin-bottom:12px; }
+  .timer-fill{ height:100%; border-radius:6px; background:linear-gradient(90deg,var(--teal),var(--cyan)); }
+  .timer-fill.low{ background:linear-gradient(90deg,#ff4d6d,#ff6aad); }
+
+  /* overlays */
+  .overlay{ position:absolute; inset:0; z-index:40; display:flex; align-items:center; justify-content:center;
+    padding:24px; background:rgba(2,3,10,0.72); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
+  .card{ width:100%; max-width:340px; border-radius:14px; padding:26px 22px;
+    background:rgba(255,255,255,0.03); border:1px solid rgba(0,229,200,0.25); text-align:center; }
+
+  .stats{ display:flex; align-items:stretch; justify-content:space-between; margin:18px 0; }
+  .stats .st{ flex:1; }
+  .stats .vbar{ width:1px; background:rgba(255,255,255,0.12); }
+  .st .num{ font-size:20px; font-weight:bold; }
+  .st .lbl{ font-size:10px; letter-spacing:2px; color:var(--muted); margin-top:4px; }
+
+  /* leaderboard */
+  .lb-row{ display:flex; align-items:center; gap:12px; padding:12px 14px; border-radius:12px;
+    background:rgba(255,255,255,0.02); border:1px solid rgba(255,255,255,0.06); margin-bottom:8px; }
+  .lb-rank{ width:24px; font-weight:bold; }
+  .lb-name{ flex:1; letter-spacing:1px; }
+  .lb-score{ font-weight:bold; }
+
+  /* settings toggle */
+  .set-row{ display:flex; align-items:center; justify-content:space-between; padding:14px 6px;
+    border-bottom:1px solid rgba(255,255,255,0.06); }
+  .toggle{ width:52px; height:30px; border-radius:999px; cursor:pointer; position:relative;
+    border:1px solid; transition:background .2s, border-color .2s; }
+  .toggle.on{ background:rgba(0,229,200,0.25); border-color:var(--teal-bd); }
+  .toggle.off{ background:rgba(255,255,255,0.03); border-color:rgba(255,255,255,0.08); }
+  .knob{ position:absolute; top:3px; width:22px; height:22px; border-radius:50%; transition:left .2s, background .2s; }
+  .toggle.on .knob{ left:27px; background:var(--teal); box-shadow:0 0 10px var(--teal); }
+  .toggle.off .knob{ left:3px; background:rgba(255,255,255,0.3); }
+
+  .label-sm{ font-size:11px; letter-spacing:3px; color:var(--muted); }
+  .h-title{ letter-spacing:4px; font-weight:bold; }
+
+  /* progress bar (splash) */
+  .prog-track{ width:200px; height:6px; border-radius:6px; background:rgba(255,255,255,0.08); overflow:hidden; }
+  .prog-fill{ height:100%; background:linear-gradient(90deg,var(--purple),var(--teal)); }
+
+  ::-webkit-scrollbar{ width:0; height:0; }
+</style>
+
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.3.1",
+    "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+    "framer-motion": "https://esm.sh/framer-motion@11.3.19?deps=react@18.3.1,react-dom@18.3.1",
+    "htm": "https://esm.sh/htm@3.1.1"
+  }
+}
+</script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="module">
+import React, { useReducer, useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { createRoot } from "react-dom/client";
+import { motion, AnimatePresence } from "framer-motion";
+import htm from "htm";
+
+const html = htm.bind(React.createElement);
+
+/* =====================================================================
+   utils/colorTiers.js — single source of truth for the tier chain.
+   Add a tier here and the whole game (merge chain, win, palette) updates.
+   Index 0 is the empty sentinel; tiers are 1..MAX_TIER.
+   ===================================================================== */
+const COLOR_TIERS = [
+  null,
+  { name: "PURPLE",    dot: "#bf5fff", bg: "var(--purple-bg)", bd: "var(--purple-bd)" },
+  { name: "TEAL",      dot: "#00e5c8", bg: "var(--teal-bg)",   bd: "var(--teal-bd)" },
+  { name: "PINK",      dot: "#ff6aad", bg: "var(--pink-bg)",   bd: "var(--pink-bd)" },
+  { name: "AMBER",     dot: "#ffaa44", bg: "var(--amber-bg)",  bd: "var(--amber-bd)" },
+  { name: "WHITE",     dot: "#ffffff", bg: "var(--white-bg)",  bd: "var(--white-bd)" },
+  { name: "CYAN",      dot: "#00cfff", bg: "var(--cyan-bg)",   bd: "var(--cyan-bd)" },
+  { name: "GOLD",      dot: "#ffd700", bg: "var(--gold-bg)",   bd: "var(--gold-bd)" },
+  { name: "PRISMATIC", dot: "prismatic", bg: "rgba(255,255,255,0.10)", bd: "prismatic", prismatic: true },
+];
+const MAX_TIER = COLOR_TIERS.length - 1;
+
+/* =====================================================================
+   utils/gridHelpers.js — pure board logic (slide / merge / spawn).
+   Board state is a flat array of tiles: { id, tier, r, c, isNew?, justMerged? }
+   ===================================================================== */
+let _id = 0;
+const newId = () => ++_id;
+const genTier = () => (Math.random() < 0.2 ? 2 : 1); // 80% tier-1, 20% tier-2
+
+function spawnTile(tiles, tier) {
+  const occ = new Set(tiles.map((t) => t.r * 4 + t.c));
+  const empty = [];
+  for (let i = 0; i < 16; i++) if (!occ.has(i)) empty.push(i);
+  if (!empty.length) return null;
+  const cell = empty[Math.floor(Math.random() * empty.length)];
+  return { id: newId(), tier, r: Math.floor(cell / 4), c: cell % 4, isNew: true };
+}
+
+const VECTORS = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] };
+
+function moveTiles(inputTiles, dir) {
+  const [dr, dc] = VECTORS[dir];
+  const grid = [[null, null, null, null], [null, null, null, null], [null, null, null, null], [null, null, null, null]];
+  inputTiles.forEach((t) => { grid[t.r][t.c] = { id: t.id, tier: t.tier, r: t.r, c: t.c, merged: false }; });
+
+  const rowOrder = dr > 0 ? [3, 2, 1, 0] : [0, 1, 2, 3];
+  const colOrder = dc > 0 ? [3, 2, 1, 0] : [0, 1, 2, 3];
+
+  let moved = false, scoreGain = 0, mergeCount = 0;
+
+  for (const r of rowOrder) {
+    for (const c of colOrder) {
+      const tile = grid[r][c];
+      if (!tile) continue;
+      grid[r][c] = null; // lift
+      let nr = r, nc = c;
+      while (true) {
+        const tr = nr + dr, tc = nc + dc;
+        if (tr < 0 || tr > 3 || tc < 0 || tc > 3) break;
+        if (grid[tr][tc] === null) { nr = tr; nc = tc; } else break;
+      }
+      const tr = nr + dr, tc = nc + dc;
+      const ahead = tr >= 0 && tr <= 3 && tc >= 0 && tc <= 3 ? grid[tr][tc] : null;
+      if (ahead && !ahead.merged && ahead.tier === tile.tier && tile.tier < MAX_TIER) {
+        ahead.tier += 1; ahead.merged = true; ahead.justMerged = true;
+        scoreGain += ahead.tier * 100; mergeCount++; moved = true;
+        // `tile` is consumed (not re-placed) -> AnimatePresence exit
+      } else {
+        tile.r = nr; tile.c = nc; grid[nr][nc] = tile;
+        if (nr !== r || nc !== c) moved = true;
+      }
+    }
+  }
+
+  const tiles = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (grid[r][c]) tiles.push(grid[r][c]);
+  return { tiles, moved, scoreGain, mergeCount };
+}
+
+function movesAvailable(tiles) {
+  if (tiles.length < 16) return true;
+  const grid = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  tiles.forEach((t) => (grid[t.r][t.c] = t.tier));
+  for (let r = 0; r < 4; r++)
+    for (let c = 0; c < 4; c++) {
+      const v = grid[r][c];
+      if (c < 3 && grid[r][c + 1] === v) return true;
+      if (r < 3 && grid[r + 1][c] === v) return true;
+    }
+  return false;
+}
+
+const maxTierOf = (tiles) => tiles.reduce((m, t) => Math.max(m, t.tier), 0);
+
+/* =====================================================================
+   Mode definitions
+   ===================================================================== */
+const MODES = {
+  classic:  { key: "classic",  name: "CLASSIC",   desc: "endless · reach prismatic", accent: "var(--purple)", bd: "var(--purple-bd)", sym: "∞" },
+  timerush: { key: "timerush", name: "TIME RUSH", desc: "60 second blitz",           accent: "var(--teal)",   bd: "var(--teal-bd)",   sym: "⏱", time: 60 },
+  zen:      { key: "zen",      name: "ZEN MODE",  desc: "chill · no fail state",     accent: "var(--pink)",   bd: "var(--pink-bd)",   sym: "✦", noFail: true },
+  puzzle:   { key: "puzzle",   name: "PUZZLE",    desc: "solve in 30 moves",         accent: "var(--amber)",  bd: "var(--amber-bd)",  sym: "◈", moveLimit: 30 },
+};
+
+/* =====================================================================
+   hooks/useLocalStorage.js
+   ===================================================================== */
+function useLocalStorage(key, initial) {
+  const [val, setVal] = useState(() => {
+    try { const r = localStorage.getItem(key); return r != null ? JSON.parse(r) : initial; }
+    catch { return initial; }
+  });
+  const set = useCallback((v) => {
+    setVal((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      try { localStorage.setItem(key, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, [key]);
+  return [val, set];
+}
+
+/* =====================================================================
+   hooks/useSound.js — Web Audio synthesis (replaces Howler).
+   ===================================================================== */
+function useSound(settings) {
+  const ctxRef = useRef(null);
+  const bgmRef = useRef(null);
+  const getCtx = () => {
+    if (!ctxRef.current) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctxRef.current = new AC();
+    }
+    if (ctxRef.current.state === "suspended") ctxRef.current.resume();
+    return ctxRef.current;
+  };
+
+  const playSwipe = useCallback(() => {
+    if (!settings.sound) return;
+    const ctx = getCtx(); if (!ctx) return;
+    const dur = 0.18, sr = ctx.sampleRate;
+    const buf = ctx.createBuffer(1, sr * dur, sr);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const bp = ctx.createBiquadFilter(); bp.type = "bandpass";
+    bp.frequency.setValueAtTime(1400, ctx.currentTime);
+    bp.frequency.exponentialRampToValueAtTime(400, ctx.currentTime + dur);
+    const g = ctx.createGain(); g.gain.value = 0.18;
+    src.connect(bp).connect(g).connect(ctx.destination); src.start();
+  }, [settings.sound]);
+
+  const playMerge = useCallback((tier) => {
+    if (!settings.sound) return;
+    const ctx = getCtx(); if (!ctx) return;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine";
+    const base = 220 * Math.pow(1.12, tier); // pitch rises per tier
+    const t = ctx.currentTime;
+    o.frequency.setValueAtTime(base, t);
+    o.frequency.exponentialRampToValueAtTime(base * 1.9, t + 0.14);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.27);
+  }, [settings.sound]);
+
+  const playGameOver = useCallback(() => {
+    if (!settings.sound) return;
+    const ctx = getCtx(); if (!ctx) return;
+    const t = ctx.currentTime;
+    [440, 330, 247, 165].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = "triangle"; o.frequency.value = f;
+      const st = t + i * 0.14;
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.exponentialRampToValueAtTime(0.22, st + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.22);
+      o.connect(g).connect(ctx.destination); o.start(st); o.stop(st + 0.24);
+    });
+  }, [settings.sound]);
+
+  const stopBgm = useCallback(() => {
+    if (bgmRef.current) { try { bgmRef.current.stop(); } catch {} bgmRef.current = null; }
+  }, []);
+
+  const startBgm = useCallback(() => {
+    if (!settings.music) return;
+    const ctx = getCtx(); if (!ctx || bgmRef.current) return;
+    const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter(), g = ctx.createGain(), lfo = ctx.createOscillator(), lfoG = ctx.createGain();
+    o1.type = "sawtooth"; o2.type = "sawtooth";
+    o1.frequency.value = 110; o2.frequency.value = 110 * 1.5; o2.detune.value = 6;
+    lp.type = "lowpass"; lp.frequency.value = 600;
+    g.gain.value = 0.05;
+    lfo.frequency.value = 0.1; lfoG.gain.value = 0.03;
+    lfo.connect(lfoG).connect(g.gain);
+    o1.connect(lp); o2.connect(lp); lp.connect(g).connect(ctx.destination);
+    o1.start(); o2.start(); lfo.start();
+    bgmRef.current = { stop: () => { o1.stop(); o2.stop(); lfo.stop(); } };
+  }, [settings.music]);
+
+  useEffect(() => () => stopBgm(), [stopBgm]);
+
+  return { playSwipe, playMerge, playGameOver, startBgm, stopBgm };
+}
+
+function haptic(settings, ms = 12) {
+  if (settings.haptics && navigator.vibrate) navigator.vibrate(ms);
+}
+
+/* =====================================================================
+   hooks/useGameLogic.js — reducer-driven game state
+   ===================================================================== */
+function makeInitial(mode) {
+  let tiles = [];
+  const a = spawnTile(tiles, genTier()); tiles = a ? [...tiles, { ...a, isNew: false }] : tiles;
+  const b = spawnTile(tiles, genTier()); tiles = b ? [...tiles, { ...b, isNew: false }] : tiles;
+  return {
+    mode,
+    tiles,
+    queue: [genTier(), genTier()],
+    score: 0,
+    moves: 0,
+    merges: 0,
+    status: "playing", // playing | over | won
+    hasWon: false,
+    lastGain: 0,
+    history: [],
+  };
+}
+
+function snapshot(s) {
+  return { tiles: s.tiles, queue: s.queue, score: s.score, moves: s.moves, merges: s.merges, status: s.status };
+}
+
+function gameReducer(state, action) {
+  switch (action.type) {
+    case "NEW_GAME":
+      return makeInitial(action.mode || state.mode);
+
+    case "MOVE": {
+      if (state.status === "over") return state;
+      const { tiles, moved, scoreGain, mergeCount } = moveTiles(state.tiles, action.dir);
+      if (!moved) return { ...state, lastGain: 0 };
+
+      // spawn from queue
+      const tier = state.queue[0];
+      const spawned = spawnTile(tiles, tier);
+      const nextTiles = spawned ? [...tiles, spawned] : tiles;
+      const nextQueue = [state.queue[1], genTier()];
+
+      const mode = MODES[state.mode];
+      const moves = state.moves + 1;
+      const mt = maxTierOf(nextTiles);
+
+      let status = state.status;
+      let hasWon = state.hasWon;
+      if (mt >= MAX_TIER && !hasWon) { status = "won"; hasWon = true; }
+      else if (!mode.noFail && !movesAvailable(nextTiles)) status = "over";
+      else if (mode.moveLimit && moves >= mode.moveLimit) status = "over";
+
+      return {
+        ...state,
+        tiles: nextTiles,
+        queue: nextQueue,
+        score: state.score + scoreGain,
+        moves,
+        merges: state.merges + mergeCount,
+        lastGain: scoreGain,
+        status,
+        hasWon,
+        history: [snapshot(state), ...state.history].slice(0, 1),
+      };
+    }
+
+    case "UNDO": {
+      if (!state.history.length) return state;
+      const h = state.history[0];
+      return { ...state, ...h, history: [] };
+    }
+
+    case "CONTINUE":
+      return { ...state, status: "playing" };
+
+    case "TIMEOUT":
+      return state.status === "playing" ? { ...state, status: "over" } : state;
+
+    default:
+      return state;
+  }
+}
+
+/* =====================================================================
+   hooks/useSwipeDetection.js
+   ===================================================================== */
+function useSwipeDetection(onSwipe, threshold = 30) {
+  const start = useRef(null);
+  const onTouchStart = (e) => { const t = e.touches[0]; start.current = { x: t.clientX, y: t.clientY }; };
+  const onTouchMove = (e) => { e.preventDefault(); };
+  const onTouchEnd = (e) => {
+    if (!start.current) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - start.current.x, dy = t.clientY - start.current.y;
+    start.current = null;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+    if (Math.abs(dx) > Math.abs(dy)) onSwipe(dx > 0 ? "right" : "left");
+    else onSwipe(dy > 0 ? "down" : "up");
+  };
+  // mouse drag (desktop)
+  const md = useRef(null);
+  const onMouseDown = (e) => { md.current = { x: e.clientX, y: e.clientY }; };
+  const onMouseUp = (e) => {
+    if (!md.current) return;
+    const dx = e.clientX - md.current.x, dy = e.clientY - md.current.y;
+    md.current = null;
+    if (Math.abs(dx) < threshold && Math.abs(dy) < threshold) return;
+    if (Math.abs(dx) > Math.abs(dy)) onSwipe(dx > 0 ? "right" : "left");
+    else onSwipe(dy > 0 ? "down" : "up");
+  };
+  return { onTouchStart, onTouchMove, onTouchEnd, onMouseDown, onMouseUp };
+}
+
+/* small count-up hook for score */
+function useCountUp(value, ms = 350) {
+  const [disp, setDisp] = useState(value);
+  const fromRef = useRef(value);
+  useEffect(() => {
+    const from = fromRef.current, to = value, start = performance.now();
+    if (from === to) return;
+    let raf;
+    const tick = (now) => {
+      const p = Math.min(1, (now - start) / ms);
+      setDisp(Math.round(from + (to - from) * p));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else fromRef.current = to;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return disp;
+}
+
+/* =====================================================================
+   Shared texture background
+   ===================================================================== */
+const Texture = () => html`
+  <div>
+    <div class="tex tex-stars"></div>
+    <div class="tex"><div class="blob blob-purple"></div><div class="blob blob-teal"></div></div>
+    <div class="tex grid-floor"></div>
+    <div class="tex scanlines"></div>
+  </div>`;
+
+/* =====================================================================
+   ui components
+   ===================================================================== */
+const Divider = () => html`<div class="divider"></div>`;
+
+function NeonButton({ variant = "primary", children, onClick, style, animate }) {
+  return html`<${motion.button}
+    className=${"nb nb-" + variant}
+    style=${style}
+    onClick=${onClick}
+    whileTap=${animate === false ? undefined : { scale: 0.96 }}
+  >${children}<//>`;
+}
+
+function ScoreChip({ label, value, color }) {
+  return html`<div class="chip" style=${{ borderColor: color, color }}>
+    <span style=${{ opacity: 0.7 }}>${label}</span><b>${value}<\/b>
+  </div>`;
+}
+
+function Logo({ size = 56 }) {
+  const dots = ["#bf5fff", "#00e5c8", "#ff6aad", "#ffaa44"];
+  const d = size * 0.36;
+  return html`<div class="logo-grid" style=${{ width: size, height: size }}>
+    ${dots.map((c, i) => html`<div key=${i} class="logo-dot" style=${{ width: d, height: d, background: c, boxShadow: `0 0 12px ${c}` }}></div>`)}
+  </div>`;
+}
+
+function OrbTile({ tile, animate }) {
+  const def = COLOR_TIERS[tile.tier];
+  const prism = def.prismatic;
+  const pos = { top: tile.r * 26 + "%", left: tile.c * 26 + "%" }; // 26% step (22% cell + 4% gap)
+  const transition = animate === false ? { duration: 0 } : {
+    top: { duration: 0.13, ease: "easeOut" },
+    left: { duration: 0.13, ease: "easeOut" },
+    scale: tile.justMerged ? { duration: 0.28, ease: "easeOut" } : { type: "spring", stiffness: 300, damping: 20 },
+  };
+  return html`<${motion.div}
+    className=${"tile" + (prism ? " prismatic-bd" : "")}
+    style=${{ background: prism ? undefined : def.bg, borderColor: prism ? undefined : def.bd, color: prism ? "#fff" : def.dot }}
+    initial=${{ ...pos, scale: 0 }}
+    animate=${{ ...pos, scale: tile.justMerged && animate !== false ? [1, 1.25, 1] : 1 }}
+    exit=${{ scale: 0, opacity: 0, transition: { duration: 0.1 } }}
+    transition=${transition}
+  >
+    <div class=${"orb" + (prism ? " orb-prismatic" : "")} style=${prism ? {} : { background: def.dot }}></div>
+  <//>`;
+}
+
+function GameGrid({ tiles, handlers, animate }) {
+  return html`<div class="board" ...${handlers}>
+    <div class="layer cells">
+      ${Array.from({ length: 16 }).map((_, i) => {
+        const r = Math.floor(i / 4), c = i % 4;
+        return html`<div key=${i} class="cell" style=${{ top: r * 26 + "%", left: c * 26 + "%" }}></div>`;
+      })}
+    </div>
+    <div class="layer tiles">
+      <${AnimatePresence}>
+        ${tiles.map((t) => html`<${OrbTile} key=${t.id} tile=${t} animate=${animate} />`)}
+      <//>
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
+   Screen wrapper with transition
+   ===================================================================== */
+function Screen({ children, center, dataAttrs, animate }) {
+  const t = animate === false ? { duration: 0 } : { duration: 0.3 };
+  return html`<${motion.div}
+    className=${"screen" + (center ? " center" : "")}
+    initial=${{ opacity: 0, y: 20 }} animate=${{ opacity: 1, y: 0 }} exit=${{ opacity: 0, y: -20 }}
+    transition=${t} ...${dataAttrs}
+  >${children}<//>`;
+}
+
+/* ---------------- 1. Splash ---------------- */
+function SplashScreen({ onDone, animate }) {
+  const [p, setP] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    let raf;
+    const tick = (now) => {
+      const v = Math.min(100, ((now - start) / 2000) * 100);
+      setP(v);
+      if (v < 100) raf = requestAnimationFrame(tick); else setTimeout(onDone, 150);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return html`<${Screen} center animate=${animate}>
+    <${Logo} size=${84} />
+    <div class="brand" style=${{ fontSize: 30, marginTop: 22 }}>COLORM<span style=${{ color: "var(--teal)" }}>R<\/span>GE</div>
+    <div style=${{ color: "var(--teal)", letterSpacing: 8, fontSize: 12, marginTop: 8 }}>ARCADE EDITION</div>
+    <div class="prog-track" style=${{ marginTop: 34 }}>
+      <div class="prog-fill" style=${{ width: p + "%" }}></div>
+    </div>
+    <div class="label-sm" style=${{ marginTop: 10 }}>${Math.round(p)}%</div>
+  <//>`;
+}
+
+/* ---------------- 2. Home ---------------- */
+function HomeScreen({ best, onNav, animate }) {
+  return html`<${Screen} center animate=${animate}>
+    <${Logo} size=${60} />
+    <div class="brand" style=${{ fontSize: 24, marginTop: 16 }}>COLORM<span style=${{ color: "var(--teal)" }}>R<\/span>GE</div>
+    <div style=${{ marginTop: 14 }}><${ScoreChip} label="BEST SCORE ·" value=${best} color="var(--teal)" /></div>
+    <${Divider} />
+    <div style=${{ width: "100%", display: "flex", flexDirection: "column", gap: 12, maxWidth: 300 }}>
+      <${NeonButton} variant="primary" onClick=${() => onNav("mode")} animate=${animate}>PLAY<//>
+      <${NeonButton} variant="teal" onClick=${() => onNav("leaderboard")} animate=${animate}>LEADERBOARD<//>
+      <${NeonButton} variant="ghost" onClick=${() => onNav("howto")} animate=${animate}>HOW TO PLAY<//>
+      <${NeonButton} variant="ghost" onClick=${() => onNav("settings")} animate=${animate}>SETTINGS<//>
+    </div>
+    <div class="label-sm" style=${{ marginTop: 26 }}>v1.0.0</div>
+  <//>`;
+}
+
+/* ---------------- 3. Mode select ---------------- */
+function ModeSelectScreen({ onPick, onBack, animate }) {
+  return html`<${Screen} animate=${animate}>
+    <div class="h-title" style=${{ fontSize: 18, marginBottom: 18, textAlign: "center" }}>SELECT MODE</div>
+    <div style=${{ display: "flex", flexDirection: "column", gap: 12 }}>
+      ${Object.values(MODES).map((m) => html`
+        <${motion.button} key=${m.key} class="mode-card" style=${{ borderColor: m.bd }}
+          whileTap=${animate === false ? undefined : { scale: 0.97 }} onClick=${() => onPick(m.key)}>
+          <div>
+            <div style=${{ color: m.accent, fontWeight: "bold", letterSpacing: 2, fontSize: 16 }}>${m.name}</div>
+            <div class="label-sm" style=${{ marginTop: 6 }}>${m.desc}</div>
+          </div>
+          <div class="mode-sym" style=${{ color: m.accent }}>${m.sym}</div>
+        <//>`)}
+    </div>
+    <div style=${{ marginTop: 22 }}><${NeonButton} variant="ghost" onClick=${onBack} animate=${animate}>BACK<//></div>
+  <//>`;
+}
+
+/* ---------------- 4 + 5 + 6. Game (with pause/over/win overlays) ---------------- */
+function GameScreen({ mode, settings, best, onExit, onResult, animate }) {
+  const [state, dispatch] = useReducer(gameReducer, mode, makeInitial);
+  const [paused, setPaused] = useState(false);
+  const m = MODES[mode];
+  const sound = useSound(settings);
+  const dispScore = useCountUp(state.score);
+  const [timeLeft, setTimeLeft] = useState(m.time || 0);
+  const reportedRef = useRef(false);
+
+  // music
+  useEffect(() => { if (settings.music) sound.startBgm(); return () => sound.stopBgm(); }, [settings.music]);
+
+  const doMove = useCallback((dir) => {
+    if (paused || state.status !== "playing") return;
+    const before = state.tiles.length;
+    dispatch({ type: "MOVE", dir });
+  }, [paused, state.status, state.tiles]);
+
+  // detect merges/over for sound after state updates
+  const prevStatus = useRef(state.status);
+  const prevMerges = useRef(state.merges);
+  useEffect(() => {
+    if (state.merges > prevMerges.current) { sound.playMerge(maxTierOf(state.tiles)); haptic(settings); }
+    prevMerges.current = state.merges;
+  }, [state.merges]);
+  useEffect(() => {
+    if (prevStatus.current === "playing" && state.status === "over") sound.playGameOver();
+    prevStatus.current = state.status;
+  }, [state.status]);
+
+  const swipe = useSwipeDetection((dir) => { sound.playSwipe(); doMove(dir); });
+
+  // keyboard
+  useEffect(() => {
+    const onKey = (e) => {
+      const map = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+      if (map[e.key]) { e.preventDefault(); sound.playSwipe(); doMove(map[e.key]); }
+      else if (e.key === "Escape") setPaused((p) => !p);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [doMove]);
+
+  // time rush countdown
+  useEffect(() => {
+    if (!m.time || paused || state.status !== "playing") return;
+    const id = setInterval(() => {
+      setTimeLeft((t) => {
+        if (t <= 0.1) { clearInterval(id); dispatch({ type: "TIMEOUT" }); return 0; }
+        return t - 0.1;
+      });
+    }, 100);
+    return () => clearInterval(id);
+  }, [m.time, paused, state.status]);
+
+  // report result to parent (best score + leaderboard) once when finished
+  useEffect(() => {
+    if ((state.status === "over") && !reportedRef.current) {
+      reportedRef.current = true;
+      onResult({ score: state.score, moves: state.moves, merges: state.merges, maxTier: maxTierOf(state.tiles) });
+    }
+  }, [state.status]);
+
+  const restart = () => { reportedRef.current = false; setTimeLeft(m.time || 0); setPaused(false); dispatch({ type: "NEW_GAME", mode }); };
+
+  const maxName = COLOR_TIERS[Math.max(1, maxTierOf(state.tiles))].name;
+  const showBest = Math.max(best, state.score);
+
+  return html`<${Screen} animate=${animate}>
+    <div class="topbar">
+      <${ScoreChip} label="SCORE" value=${dispScore} color="var(--teal)" />
+      <div style=${{ display: "flex", gap: 8 }}>
+        <button class="iconbtn" onClick=${() => dispatch({ type: "UNDO" })} title="Undo" disabled=${!state.history.length} style=${{ opacity: state.history.length ? 1 : 0.4 }}>↶</button>
+        <button class="iconbtn" onClick=${() => setPaused(true)} title="Pause">❚❚</button>
+      </div>
+      <${ScoreChip} label="BEST" value=${showBest} color="var(--purple)" />
+    </div>
+
+    ${m.time ? html`<div class="timer-track"><div class=${"timer-fill" + (timeLeft < 10 ? " low" : "")} style=${{ width: (timeLeft / m.time) * 100 + "%" }}></div></div>` : null}
+    ${m.moveLimit ? html`<div class="label-sm" style=${{ textAlign: "center", marginBottom: 10 }}>MOVES LEFT · ${Math.max(0, m.moveLimit - state.moves)}</div>` : null}
+
+    <${GameGrid} tiles=${state.tiles} handlers=${swipe} animate=${animate && settings.animations} />
+
+    <div class="next-bar">
+      <span>NEXT</span>
+      ${state.queue.map((tier, i) => {
+        const d = COLOR_TIERS[tier];
+        return html`<div key=${i} class="next-orb" style=${{ background: d.dot, color: d.dot }}></div>`;
+      })}
+    </div>
+
+    <div class="bottombar">
+      <div class="wave">
+        ${Array.from({ length: 14 }).map((_, i) => html`<i key=${i} style=${{ animationDelay: (i * 0.07) + "s" }}></i>`)}
+      </div>
+      <div class="label-sm">MOVES · ${state.moves}</div>
+    </div>
+
+    <!-- Pause overlay -->
+    <${AnimatePresence}>
+      ${paused ? html`<${motion.div} key="pause" class="overlay" initial=${{ opacity: 0 }} animate=${{ opacity: 1 }} exit=${{ opacity: 0 }}>
+        <${motion.div} class="card" initial=${{ scale: 0.9 }} animate=${{ scale: 1 }}>
+          <div class="label-sm">GAME PAUSED</div>
+          <div style=${{ fontSize: 34, margin: "10px 0 18px" }}>❚❚</div>
+          <div style=${{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <${NeonButton} variant="teal" onClick=${() => setPaused(false)} animate=${animate}>RESUME<//>
+            <${NeonButton} variant="primary" onClick=${restart} animate=${animate}>RESTART<//>
+            <${NeonButton} variant="ghost" onClick=${onExit} animate=${animate}>MAIN MENU<//>
+          </div>
+        <//>
+      <//>` : null}
+    <//>
+
+    <!-- Win overlay -->
+    <${AnimatePresence}>
+      ${state.status === "won" ? html`<${motion.div} key="win" class="overlay" initial=${{ opacity: 0 }} animate=${{ opacity: 1 }} exit=${{ opacity: 0 }}>
+        <${motion.div} class="card" style=${{ borderColor: "var(--gold-bd)" }} initial=${{ scale: 0.9 }} animate=${{ scale: 1 }}>
+          <div class="h-title" style=${{ color: "var(--gold)", fontSize: 22 }}>PRISMATIC!</div>
+          <div class="label-sm" style=${{ marginTop: 8 }}>you reached the max tier</div>
+          <div style=${{ fontSize: 30, color: "var(--teal)", margin: "14px 0" }}>${state.score}</div>
+          <div style=${{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <${NeonButton} variant="primary" onClick=${() => dispatch({ type: "CONTINUE" })} animate=${animate}>KEEP PLAYING<//>
+            <${NeonButton} variant="ghost" onClick=${onExit} animate=${animate}>MAIN MENU<//>
+          </div>
+        <//>
+      <//>` : null}
+    <//>
+
+    <!-- Game over overlay -->
+    <${AnimatePresence}>
+      ${state.status === "over" ? html`<${motion.div} key="over" class="overlay" initial=${{ opacity: 0 }} animate=${{ opacity: 1 }} exit=${{ opacity: 0 }}>
+        <div class="blob" style=${{ background: "rgba(255,106,173,0.4)", top: "30%", left: "20%", filter: "blur(70px)" }}></div>
+        <${motion.div} class="card" style=${{ borderColor: "var(--pink-bd)" }} initial=${{ scale: 0.9 }} animate=${{ scale: 1 }}>
+          <div class="h-title" style=${{ color: "var(--pink)", fontSize: 26 }}>GAME OVER</div>
+          <div style=${{ fontSize: 40, color: "var(--teal)", margin: "12px 0" }}>${state.score}</div>
+          <div class="label-sm">BEST · ${showBest}${state.score >= best && state.score > 0 ? "  ★ NEW" : ""}</div>
+          <div class="stats">
+            <div class="st"><div class="num">${state.moves}</div><div class="lbl">MOVES</div></div>
+            <div class="vbar"></div>
+            <div class="st"><div class="num">${state.merges}</div><div class="lbl">MERGES</div></div>
+            <div class="vbar"></div>
+            <div class="st"><div class="num" style=${{ fontSize: 13 }}>${maxName}</div><div class="lbl">MAX TIER</div></div>
+          </div>
+          <div style=${{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <${NeonButton} variant="primary" onClick=${restart} animate=${animate}>RETRY<//>
+            <${NeonButton} variant="ghost" onClick=${onExit} animate=${animate}>MAIN MENU<//>
+          </div>
+        <//>
+      <//>` : null}
+    <//>
+  <//>`;
+}
+
+/* ---------------- 7. Leaderboard ---------------- */
+function LeaderboardScreen({ scores, onBack, animate }) {
+  const top3 = ["var(--gold)", "var(--purple)", "var(--teal)"];
+  return html`<${Screen} animate=${animate}>
+    <div class="h-title" style=${{ fontSize: 18, marginBottom: 18, textAlign: "center" }}>LEADERBOARD</div>
+    <div>
+      ${scores.length === 0 ? html`<div class="label-sm" style=${{ textAlign: "center", padding: 30 }}>no scores yet — go play!</div>` :
+        scores.map((s, i) => html`<div key=${i} class="lb-row" style=${{ borderColor: i < 3 ? "rgba(255,255,255,0.15)" : undefined }}>
+          <div class="lb-rank" style=${{ color: top3[i] || "var(--muted)" }}>${i + 1}</div>
+          <div class="lb-name" style=${{ color: top3[i] || "var(--text)" }}>${s.name}</div>
+          <div class="lb-score" style=${{ color: top3[i] || "var(--text)" }}>${s.score}</div>
+        </div>`)}
+    </div>
+    <${Divider} />
+    <${NeonButton} variant="ghost" onClick=${onBack} animate=${animate}>BACK<//>
+  <//>`;
+}
+
+/* ---------------- 8. Settings ---------------- */
+const SETTING_ROWS = [
+  ["sound", "SOUND FX"], ["music", "MUSIC"], ["haptics", "HAPTICS"],
+  ["dark", "DARK MODE"], ["showGrid", "SHOW GRID"], ["animations", "ANIMATIONS"],
+];
+function SettingsScreen({ settings, setSettings, onBack, animate }) {
+  const toggle = (k) => setSettings((s) => ({ ...s, [k]: !s[k] }));
+  return html`<${Screen} animate=${animate}>
+    <div class="h-title" style=${{ fontSize: 18, marginBottom: 14, textAlign: "center" }}>SETTINGS</div>
+    <div>
+      ${SETTING_ROWS.map(([k, label]) => html`<div key=${k} class="set-row">
+        <span style=${{ letterSpacing: 2, fontSize: 13 }}>${label}</span>
+        <div class=${"toggle " + (settings[k] ? "on" : "off")} onClick=${() => toggle(k)}><div class="knob"></div></div>
+      </div>`)}
+    </div>
+    <${Divider} />
+    <${NeonButton} variant="ghost" onClick=${onBack} animate=${animate}>BACK<//>
+  <//>`;
+}
+
+/* ---------------- How to play ---------------- */
+function HowToScreen({ onBack, animate }) {
+  const rows = [
+    ["⬆⬇⬅➡", "Swipe or use arrow keys to slide all orbs."],
+    ["◉◉", "Two orbs of the same color merge into the next tier."],
+    ["✦", "Evolve up the chain to reach the PRISMATIC orb."],
+    ["✕", "Game over when the grid is full with no merges left."],
+  ];
+  return html`<${Screen} animate=${animate}>
+    <div class="h-title" style=${{ fontSize: 18, marginBottom: 18, textAlign: "center" }}>HOW TO PLAY</div>
+    <div style=${{ display: "flex", flexDirection: "column", gap: 14 }}>
+      ${rows.map((r, i) => html`<div key=${i} style=${{ display: "flex", gap: 14, alignItems: "center" }}>
+        <div style=${{ fontSize: 22, width: 40, textAlign: "center", color: "var(--teal)" }}>${r[0]}</div>
+        <div style=${{ fontSize: 13, lineHeight: 1.5, opacity: 0.8 }}>${r[1]}</div>
+      </div>`)}
+    </div>
+    <${Divider} />
+    <div style=${{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "center", marginBottom: 18 }}>
+      ${COLOR_TIERS.slice(1).map((d, i) => html`<div key=${i} title=${d.name} class=${"next-orb" + (d.prismatic ? " orb-prismatic" : "")} style=${d.prismatic ? {} : { background: d.dot, color: d.dot }}></div>`)}
+    </div>
+    <${NeonButton} variant="ghost" onClick=${onBack} animate=${animate}>BACK<//>
+  <//>`;
+}
+
+/* =====================================================================
+   App — router with AnimatePresence
+   ===================================================================== */
+const DEFAULT_SETTINGS = { sound: true, music: false, haptics: true, dark: true, showGrid: true, animations: true };
+const SEED_SCORES = [
+  { name: "NOVA", score: 4200 }, { name: "PIX", score: 3100 }, { name: "ECHO", score: 2400 },
+  { name: "BYTE", score: 1600 }, { name: "ZED", score: 900 },
+];
+
+function App() {
+  const [screen, setScreen] = useState("splash");
+  const [mode, setMode] = useState("classic");
+  const [best, setBest] = useLocalStorage("cm_best", 0);
+  const [scores, setScores] = useLocalStorage("cm_scores", SEED_SCORES);
+  const [settings, setSettings] = useLocalStorage("cm_settings", DEFAULT_SETTINGS);
+
+  const anim = settings.animations;
+
+  const handleResult = useCallback((res) => {
+    setBest((b) => Math.max(b, res.score));
+    if (res.score > 0) {
+      setScores((list) => [...list, { name: "YOU", score: res.score }]
+        .sort((a, b) => b.score - a.score).slice(0, 10));
+    }
+  }, [setBest, setScores]);
+
+  const dataAttrs = {
+    "data-light": String(!settings.dark),
+    "data-showgrid": String(settings.showGrid),
+  };
+
+  let view;
+  if (screen === "splash") view = html`<${SplashScreen} key="splash" onDone=${() => setScreen("home")} animate=${anim} />`;
+  else if (screen === "home") view = html`<${HomeScreen} key="home" best=${best} onNav=${setScreen} animate=${anim} />`;
+  else if (screen === "mode") view = html`<${ModeSelectScreen} key="mode" onPick=${(m) => { setMode(m); setScreen("game"); }} onBack=${() => setScreen("home")} animate=${anim} />`;
+  else if (screen === "game") view = html`<${GameScreen} key=${"game-" + mode} mode=${mode} settings=${settings} best=${best} onExit=${() => setScreen("home")} onResult=${handleResult} animate=${anim} />`;
+  else if (screen === "leaderboard") view = html`<${LeaderboardScreen} key="lb" scores=${scores} onBack=${() => setScreen("home")} animate=${anim} />`;
+  else if (screen === "settings") view = html`<${SettingsScreen} key="set" settings=${settings} setSettings=${setSettings} onBack=${() => setScreen("home")} animate=${anim} />`;
+  else if (screen === "howto") view = html`<${HowToScreen} key="howto" onBack=${() => setScreen("home")} animate=${anim} />`;
+
+  return html`<div class="phone" ...${dataAttrs}>
+    <${Texture} />
+    <${AnimatePresence} mode="wait">${view}<//>
+  </div>`;
+}
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);
+
+/* ---- Service worker registration (only over http/https; harmless on file://) ---- */
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
+</script>
+</body>
+</html>
